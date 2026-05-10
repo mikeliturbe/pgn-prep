@@ -115,6 +115,60 @@ def shuffle_games(
     return shuffled
 
 
+def strip_null_moves(raw_lines: list[str]) -> list[str]:
+    """Remove null move tokens (--) from a game's raw lines.
+
+    Tokens inside { comments } are left untouched. Orphaned move numbers
+    produced by the removal are also cleaned up.
+    """
+    # Find where movetext begins (first non-blank, non-tag line)
+    split_idx = len(raw_lines)
+    for i, line in enumerate(raw_lines):
+        if line.strip() and not _is_tag_line(line):
+            split_idx = i
+            break
+
+    if split_idx == len(raw_lines):
+        return raw_lines
+
+    movetext = "".join(raw_lines[split_idx:])
+
+    # Walk char-by-char, skipping -- tokens outside { comments }
+    out: list[str] = []
+    brace_depth = 0
+    i = 0
+    while i < len(movetext):
+        ch = movetext[i]
+        if ch == '{':
+            brace_depth += 1
+            out.append(ch)
+            i += 1
+        elif ch == '}':
+            brace_depth = max(0, brace_depth - 1)
+            out.append(ch)
+            i += 1
+        elif brace_depth == 0 and movetext[i:i+2] == '--':
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+
+    cleaned = "".join(out)
+    # Remove move numbers left with no following move
+    cleaned = re.sub(
+        r'\d+\.{1,3}[ \t]*(?=\d+\.|\s*(?:1-0|0-1|1/2-1/2|\*)\s*|\s*$)',
+        '',
+        cleaned,
+    )
+    cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
+    cleaned = cleaned.strip()
+
+    header_part = raw_lines[:split_idx]
+    if not cleaned:
+        return header_part
+    return header_part + [cleaned + '\n']
+
+
 def _game_label(headers: dict, index: int) -> str:
     event = headers.get("Event", "?")
     white = headers.get("White", "?")
@@ -186,6 +240,7 @@ def split_pgn(
     names: list[str] | None = None,
     shuffle: bool = False,
     seed: int | None = None,
+    remove_nulls: bool = False,
 ) -> dict:
     games = list(iter_games(source, encoding))
     total = len(games)
@@ -193,6 +248,9 @@ def split_pgn(
     if total == 0:
         print(f"  [WARN] No games found in {source.name}")
         return {"file": source.name, "games": 0, "chunks": 0}
+
+    if remove_nulls:
+        games = [(h, strip_null_moves(lines)) for h, lines in games]
 
     if shuffle:
         games = shuffle_games(games, seed)
@@ -270,6 +328,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="randomise game order before splitting")
     p.add_argument("--seed", type=int, default=None, metavar="N",
                    help="random seed for reproducible shuffles (implies --shuffle)")
+    p.add_argument("--remove-nulls", action="store_true",
+                   help="strip null moves (--) from movetext; Lichess rejects them")
     return p
 
 
@@ -342,6 +402,7 @@ def main() -> None:
             names=names,
             shuffle=do_shuffle,
             seed=args.seed,
+            remove_nulls=args.remove_nulls,
         )
         print(f"  {summary['games']} game(s) → {summary['chunks']} chunk file(s)")
         totals["games"] += summary["games"]

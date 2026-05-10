@@ -62,6 +62,7 @@ This gives you `Open Games.pgn`, `Semi-Open.pgn`, and so on. If a section still 
 | `--encoding ENC` | utf-8-sig | strips BOM automatically |
 | `--no-number-pad` | off | `_part1` not `_part01` |
 | `--verbose` | off | print each game as it's processed |
+| `--remove-nulls` | off | strip null moves (`--`) so it can be imported to Lichess with no errors |
 
 ## How it works
 

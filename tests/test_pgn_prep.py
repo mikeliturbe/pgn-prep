@@ -13,6 +13,7 @@ from pgn_prep import (
     iter_games,
     shuffle_games,
     split_pgn,
+    strip_null_moves,
 )
 
 
@@ -160,6 +161,41 @@ class TestShuffleGames:
         assert {g[0]["White"] for g in result} == {g[0]["White"] for g in games}
 
 
+class TestStripNullMoves:
+    def _raw(self, tmp_path, movetext, result="*"):
+        p = write_pgn(tmp_path, "g.pgn", make_game(movetext=movetext, result=result))
+        return list(iter_games(p, "utf-8"))[0][1]
+
+    def test_null_only_game(self, tmp_path):
+        cleaned = strip_null_moves(self._raw(tmp_path, "1. --"))
+        text = "".join(cleaned)
+        assert "--" not in text
+        assert "*" in text
+
+    def test_null_in_comment_preserved(self, tmp_path):
+        raw = self._raw(tmp_path, '1. e4 { -- is just a comment } e5')
+        text = "".join(strip_null_moves(raw))
+        assert "-- is just a comment" in text
+
+    def test_null_mixed_with_real_moves(self, tmp_path):
+        raw = self._raw(tmp_path, "1. e4 -- 2. d4 Nf6", result="1-0")
+        text = "".join(strip_null_moves(raw))
+        assert "--" not in text
+        assert "1. e4" in text
+        assert "d4 Nf6" in text
+
+    def test_no_nulls_unchanged(self, tmp_path):
+        raw = self._raw(tmp_path, "1. e4 e5 2. Nf3 Nc6", result="1-0")
+        text = "".join(strip_null_moves(raw))
+        assert "1. e4 e5" in text
+        assert "2. Nf3 Nc6" in text
+
+    def test_headers_preserved(self, tmp_path):
+        raw = self._raw(tmp_path, "1. --")
+        text = "".join(strip_null_moves(raw))
+        assert '[White "Kasparov, G"]' in text
+
+
 class TestSplitPgn:
     def test_splits_130_games_correctly(self, tmp_path):
         src = write_pgn(tmp_path, "games.pgn", multi_game_pgn(130))
@@ -239,6 +275,16 @@ class TestSplitPgn:
         result = split_pgn(src, 64, out, "", True, False, "utf-8", False)
         assert result["games"] == 0
         assert result["chunks"] == 0
+
+    def test_remove_nulls(self, tmp_path):
+        null_game = make_game(white="Ghost", movetext="1. --", result="*")
+        real_game = make_game(white="Fischer, R", movetext="1. e4 e5 2. Nf3")
+        src = write_pgn(tmp_path, "games.pgn", null_game + "\n\n" + real_game)
+        out = tmp_path / "out"
+        split_pgn(src, 64, out, "", True, False, "utf-8", False, remove_nulls=True)
+        text = list(out.glob("*.pgn"))[0].read_text()
+        assert "--" not in text
+        assert "Fischer, R" in text
 
 
 class TestSplitPgnShuffle:
@@ -466,3 +512,14 @@ class TestCli:
         )
         assert proc.returncode == 0
         assert "shuffled" in proc.stdout
+
+    def test_remove_nulls_cli(self, tmp_path):
+        null_game = make_game(white="Ghost", movetext="1. --", result="*")
+        src = write_pgn(tmp_path, "g.pgn", null_game)
+        out = tmp_path / "out"
+        proc = subprocess.run(
+            [sys.executable, SCRIPT, str(src), "--output-dir", str(out), "--remove-nulls"],
+            capture_output=True, text=True,
+        )
+        assert proc.returncode == 0
+        assert "--" not in list(out.glob("*.pgn"))[0].read_text()
